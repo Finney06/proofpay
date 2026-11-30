@@ -1,4 +1,4 @@
-import { withAttribution, verifyTx } from "@celo/attribution-tags";
+import { withAttribution, verifyIntents, verifyTx } from "@celo/attribution-tags";
 import {
   createPublicClient,
   createWalletClient,
@@ -54,15 +54,44 @@ export function isLiveExecutionConfigured(): boolean {
   return agentWallet !== null;
 }
 
-export async function verifyAttributedTx(hash: Hash): Promise<{
+export async function verifyAttributedTx(
+  hash: Hash,
+  expectedSender?: Address
+): Promise<{
   verified: boolean;
   codes: string[];
+  sender?: Address;
 }> {
   const result = await verifyTx({ client: publicClient, hash });
+  if (result?.codes?.includes(ATTRIBUTION_TAG)) {
+    const sender = result.sender as Address | undefined;
+    if (!expectedSender || !sender || sender.toLowerCase() === expectedSender.toLowerCase()) {
+      return { verified: true, codes: result.codes, sender };
+    }
+  }
+
+  const intents = await verifyIntents({ client: publicClient, hash });
+  if (intents?.length) {
+    const matched = intents.find((intent) => {
+      const hasTag = intent.attribution?.codes?.includes(ATTRIBUTION_TAG) ?? false;
+      const senderOk =
+        !expectedSender || intent.sender.toLowerCase() === expectedSender.toLowerCase();
+      return hasTag && senderOk;
+    });
+    if (matched && matched.attribution) {
+      return {
+        verified: true,
+        codes: matched.attribution.codes,
+        sender: matched.sender as Address,
+      };
+    }
+  }
+
   const codes = result?.codes ?? [];
   return {
-    verified: codes.includes(ATTRIBUTION_TAG),
+    verified: false,
     codes,
+    sender: result?.sender as Address | undefined,
   };
 }
 

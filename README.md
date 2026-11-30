@@ -4,6 +4,12 @@
 
 Built for [Agents Open for Business](https://www.loops.house/agents-open-for-business) on Celo mainnet (chain 42220).
 
+- **Live app:** https://proofpay-1q5g.onrender.com
+- **Agent wallet (Celo mainnet):** `0x4e933E68841CbfaAb161C22DdFd25c83f2FEb0fc`
+- **ERC-8004 agent ID:** `10159` ([`/registration.json`](https://proofpay-1q5g.onrender.com/registration.json))
+- **Escrow contract (`ProofPayEscrow`):** `0x994e6dc08cf488d4e5f6cde9cbde29f9ce86cf20`
+- **ERC-8021 attribution tag:** `celo_325d8d38061f`
+
 ## Why
 
 Nigerian freelancers paid by remote clients usually lose money and days between the dollar invoice and naira in their account: platform fees, slow transfers and the gap between the official and the street rate. ProofPay pays straight into the freelancer's own Celo wallet in cNGN (MetaMask shows it once cNGN is imported as a token) at the rate Textile FX makers quote at that moment, and only after the client has seen the work.
@@ -51,7 +57,7 @@ x402 settlements are submitted by the Celo facilitator, which doesn't write attr
 ```bash
 npm install
 cp .env.example .env
-npm run test:e2e      # live Textile rates and RFQ preview, delivery review, per-human limit
+npm test              # end-to-end payment, Altana policy, Self gate and Textile FX checks
 npm run dev           # landing page at http://localhost:3000, the app at /app
 ```
 

@@ -591,11 +591,11 @@ apiRouter.post("/tasks/:id/refund", async (req, res) => {
   }
 });
 
-async function verifyAttributedTxSafe(hash: Hash): Promise<boolean> {
+async function verifyAttributedTxSafe(hash: Hash, expectedSender?: Address): Promise<boolean> {
   try {
-    const { verifyTx } = await import("@celo/attribution-tags");
-    const result = await verifyTx({ client: publicClient, hash });
-    return result?.codes.includes(ATTRIBUTION_TAG) ?? false;
+    const { verifyAttributedTx } = await import("../services/celoWallet.js");
+    const result = await verifyAttributedTx(hash, expectedSender);
+    return result.verified;
   } catch {
     return false;
   }

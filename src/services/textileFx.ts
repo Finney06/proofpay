@@ -443,24 +443,38 @@ export async function executeTextileSwapAndPayout(params: {
   const required = BigInt(quote.takerPays);
   const reactor = quote.reactor;
 
+  const cancelUnusedQuote = async () => {
+    if (!rfq.claimToken) return;
+    await fetch(`${TEXTILE_API_URL}/v2/rfq/${rfq.rfqId}/cancel`, {
+      method: "POST",
+      headers: textileHeaders({ "X-Rfq-Claim": rfq.claimToken }),
+      signal: AbortSignal.timeout(10_000),
+    }).catch(() => {});
+  };
+
   // 2. Approve takerPays to the reactor if the standing allowance is short.
   let approvalTxHash: Hash | null = null;
-  const allowance = await getTokenAllowance(sellToken.address, taker, reactor);
-  if (allowance < required) {
-    if (allowance > 0n) {
-      await resetTokenAllowance({ tokenAddress: sellToken.address, spender: reactor });
+  try {
+    const allowance = await getTokenAllowance(sellToken.address, taker, reactor);
+    if (allowance < required) {
+      if (allowance > 0n) {
+        await resetTokenAllowance({ tokenAddress: sellToken.address, spender: reactor });
+      }
+      const approval = await sendTaggedTransaction({
+        to: transactions.approval.to,
+        data: transactions.approval.data,
+        value: transactions.approval.value ? BigInt(transactions.approval.value) : 0n,
+      });
+      approvalTxHash = approval.hash;
     }
-    const approval = await sendTaggedTransaction({
-      to: transactions.approval.to,
-      data: transactions.approval.data,
-      value: transactions.approval.value ? BigInt(transactions.approval.value) : 0n,
-    });
-    approvalTxHash = approval.hash;
-  }
 
-  // 3. Never broadcast a quote past its accept cutoff.
-  if (Date.now() >= Date.parse(quote.expiresAt)) {
-    throw new Error("Textile FX quote expired during approval. Request a new payout.");
+    // 3. Never broadcast a quote past its accept cutoff.
+    if (Date.now() >= Date.parse(quote.expiresAt)) {
+      throw new Error("Textile FX quote expired during approval. Request a new payout.");
+    }
+  } catch (err) {
+    await cancelUnusedQuote();
+    throw err;
   }
 
   // 4. Broadcast the swap from the attribution-tagged agent wallet.
