@@ -48,7 +48,19 @@ const USDT = "0x48065fbBE25f71C9282ddf5e1cD6D6A887483D5e";
 const ROUTER = "0x5615CDAb10dc425a742d643d949a7F474C01abc4"; // Uniswap v3 SwapRouter02 on Celo
 const QUOTER = "0x82825d0554fA07f7FC52Ab63c961F330fdEFa8E8"; // Uniswap v3 QuoterV2 on Celo
 const FEE = 100; // the 0.01% cNGN/USD₮ pool
-const eth = window.ethereum;
+// Wallet browsers inject the provider after load and/or announce it via EIP-6963, so look for it lazily.
+let eth = null;
+const announced = [];
+window.addEventListener("eip6963:announceProvider", (e) => announced.push(e.detail));
+window.dispatchEvent(new Event("eip6963:requestProvider"));
+async function findProvider() {
+  for (let i = 0; i < 20 && !window.ethereum && !announced.length; i++) {
+    window.dispatchEvent(new Event("eip6963:requestProvider"));
+    await new Promise((r) => setTimeout(r, 150));
+  }
+  const mm = announced.find((d) => /metamask/i.test(d.info?.name || "")) || announced[0];
+  return (mm && mm.provider) || window.ethereum || null;
+}
 let account = null, balance = 0n, quoted = 0n;
 const $ = (id) => document.getElementById(id);
 const log = (msg, err) => { $("log").textContent = msg; $("log").className = err ? "err" : ""; };
@@ -88,9 +100,15 @@ async function quote() {
 
 $("connect").onclick = async () => {
   try {
-    if (!eth) return log("Open this page inside your wallet app's browser (MetaMask → Browser).", true);
+    eth = await findProvider();
+    if (!eth) return log("No wallet found. Open this page inside your wallet app's browser (MetaMask → Browser), then tap Connect again.", true);
     [account] = await eth.request({ method: "eth_requestAccounts" });
-    await eth.request({ method: "wallet_switchEthereumChain", params: [{ chainId: CHAIN }] });
+    try {
+      await eth.request({ method: "wallet_switchEthereumChain", params: [{ chainId: CHAIN }] });
+    } catch (e) {
+      if (e && e.code !== 4902) throw e; // 4902: Celo isn't added in this wallet yet
+      await eth.request({ method: "wallet_addEthereumChain", params: [{ chainId: CHAIN, chainName: "Celo", nativeCurrency: { name: "CELO", symbol: "CELO", decimals: 18 }, rpcUrls: ["https://forno.celo.org"], blockExplorerUrls: ["https://celoscan.io"] }] });
+    }
     $("addr").textContent = account.slice(0, 6) + "…" + account.slice(-4);
     $("connect").hidden = true;
     await refresh();
