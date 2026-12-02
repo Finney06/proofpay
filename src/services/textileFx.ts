@@ -18,6 +18,7 @@ import {
   getAgentAddress,
   getTokenAllowance,
   getTokenBalance,
+  receivedInTx,
   resetTokenAllowance,
   sendTaggedTransaction,
   transferLocalStablecoin,
@@ -380,6 +381,9 @@ export async function executeTextileSwapAndPayout(params: {
   recipient: Address;
   sellTokenCode?: "USDT" | "USDC";
   allowPreviewFallback?: boolean;
+  /** Called once the swap has landed, before the payout transfer, so a retry never swaps twice. */
+  onSwapped?: (swap: SwapRecord) => void;
+  onPaid?: (payoutTxHash: Hash, attributionVerified: boolean) => void;
 }): Promise<ExecutedTextilePayout> {
   const corridor = PAYOUT_CORRIDORS[params.corridorCode];
   if (!corridor) {
@@ -496,38 +500,98 @@ export async function executeTextileSwapAndPayout(params: {
   }
 
   // 5. Pay out exactly what the swap delivered, never pre-existing balance.
-  const balanceAfter = await getTokenBalance(corridor.address, taker);
-  const delivered = balanceAfter - balanceBefore;
+  // Read it from the swap's own Transfer logs: a balance read right after the
+  // receipt can hit a lagging RPC node and see nothing yet.
+  let delivered = await receivedInTx(swapResult.hash, corridor.address, taker);
+  if (delivered <= 0n) {
+    const balanceAfter = await getTokenBalance(corridor.address, taker);
+    delivered = balanceAfter - balanceBefore;
+  }
   if (delivered <= 0n) {
     throw new Error(
       `Textile FX swap ${swapResult.hash} confirmed but delivered no ${corridor.code} to the agent wallet.`
     );
   }
 
-  const payoutResult = await transferLocalStablecoin({
-    tokenAddress: corridor.address,
+  const swap: SwapRecord = {
+    rfqId: rfq.rfqId,
+    swapTxHash: swapResult.hash,
+    approvalTxHash,
+    deliveredAtomic: delivered.toString(),
+    feeAmountAtomic: quote.feeAmount ?? null,
+    swapAttributionVerified: swapResult.attributionVerified,
+    swappedAt: new Date().toISOString(),
+  };
+  params.onSwapped?.(swap);
+
+  return finishTextilePayout({
+    corridorCode: corridor.code,
+    sellAmountUsd: params.sellAmountUsd,
     recipient: params.recipient,
-    amount: delivered,
+    swap,
+    onPaid: params.onPaid,
   });
+}
+
+export interface SwapRecord {
+  rfqId: string | null;
+  swapTxHash: string;
+  approvalTxHash: string | null;
+  deliveredAtomic: string;
+  feeAmountAtomic: string | null;
+  swapAttributionVerified: boolean;
+  swappedAt: string;
+  payoutTxHash?: string;
+  payoutAttributionVerified?: boolean;
+}
+
+/**
+ * Sends the cNGN a finished swap delivered on to the freelancer.
+ * Used right after a swap, and on retry when the swap landed but the transfer didn't.
+ */
+export async function finishTextilePayout(params: {
+  corridorCode: string;
+  sellAmountUsd: number;
+  recipient: Address;
+  swap: SwapRecord;
+  onPaid?: (payoutTxHash: Hash, attributionVerified: boolean) => void;
+}): Promise<ExecutedTextilePayout> {
+  const corridor = PAYOUT_CORRIDORS[params.corridorCode];
+  if (!corridor) {
+    throw new Error(`Unsupported corridor: ${params.corridorCode}`);
+  }
+  const delivered = BigInt(params.swap.deliveredAtomic);
+
+  let payoutTxHash = params.swap.payoutTxHash as Hash | undefined;
+  let payoutVerified = params.swap.payoutAttributionVerified ?? false;
+  if (!payoutTxHash) {
+    const payoutResult = await transferLocalStablecoin({
+      tokenAddress: corridor.address,
+      recipient: params.recipient,
+      amount: delivered,
+    });
+    payoutTxHash = payoutResult.hash;
+    payoutVerified = payoutResult.attributionVerified;
+    params.onPaid?.(payoutTxHash, payoutVerified);
+  }
 
   const buyAmountNum = Number(formatUnits(delivered, corridor.decimals));
 
   return {
     mode: "mainnet",
-    rfqId: rfq.rfqId,
-    sellToken: sellToken.code,
+    rfqId: params.swap.rfqId,
+    sellToken: "USDT",
     sellAmountUsd: params.sellAmountUsd,
     buyToken: corridor.code,
     buyAmountAtomic: delivered.toString(),
     buyAmountFormatted: formatAmount(buyAmountNum),
     effectiveRate: params.sellAmountUsd > 0 ? buyAmountNum / params.sellAmountUsd : 0,
-    feeAmountAtomic: quote.feeAmount,
-    approvalTxHash,
-    swapTxHash: swapResult.hash,
-    payoutTxHash: payoutResult.hash,
-    attributionVerified:
-      swapResult.attributionVerified && payoutResult.attributionVerified,
+    feeAmountAtomic: params.swap.feeAmountAtomic,
+    approvalTxHash: params.swap.approvalTxHash as Hash | null,
+    swapTxHash: params.swap.swapTxHash as Hash,
+    payoutTxHash,
+    attributionVerified: params.swap.swapAttributionVerified && payoutVerified,
     recipient: params.recipient,
-    quotedAt: new Date().toISOString(),
+    quotedAt: params.swap.swappedAt,
   };
 }

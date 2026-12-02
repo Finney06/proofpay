@@ -148,6 +148,36 @@ export async function sendTaggedTransaction(tx: {
   };
 }
 
+const TRANSFER_TOPIC =
+  "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef";
+
+/**
+ * Sums the ERC-20 Transfer logs of `token` sent to `to` inside one transaction.
+ * Read from the receipt itself, so a lagging RPC node can't report a stale balance.
+ */
+export async function receivedInTx(hash: Hash, token: Address, to: Address): Promise<bigint> {
+  const receipt = await publicClient.waitForTransactionReceipt({ hash });
+  if (receipt.status !== "success") return 0n;
+  const toTopic = `0x${to.toLowerCase().replace(/^0x/, "").padStart(64, "0")}`;
+  let total = 0n;
+  for (const log of receipt.logs) {
+    if (
+      log.address.toLowerCase() === token.toLowerCase() &&
+      log.topics[0] === TRANSFER_TOPIC &&
+      log.topics[2]?.toLowerCase() === toTopic
+    ) {
+      total += BigInt(log.data);
+    }
+  }
+  return total;
+}
+
+/** The sender of a mined transaction, lowercased. */
+export async function txSender(hash: Hash): Promise<string> {
+  const tx = await publicClient.getTransaction({ hash });
+  return tx.from.toLowerCase();
+}
+
 async function waitForSuccess(hash: Hash): Promise<void> {
   const receipt = await publicClient.waitForTransactionReceipt({ hash });
   if (receipt.status !== "success") {

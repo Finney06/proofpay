@@ -44,6 +44,18 @@ export interface TaskFunding {
   refundedAt?: string;
 }
 
+export interface TaskSwap {
+  rfqId: string | null;
+  swapTxHash: string;
+  approvalTxHash: string | null;
+  deliveredAtomic: string;
+  feeAmountAtomic: string | null;
+  swapAttributionVerified: boolean;
+  swappedAt: string;
+  payoutTxHash?: string;
+  payoutAttributionVerified?: boolean;
+}
+
 export interface PayoutTask {
   id: string;
   businessName: string;
@@ -67,6 +79,8 @@ export interface PayoutTask {
   aiReview?: DeliverableReview;
   funding?: TaskFunding;
   altana?: TaskAltana;
+  /** A Textile swap that already ran for this payout; a retry only sends the cNGN on. */
+  swap?: TaskSwap;
   approval?: {
     approvedBy: string;
     approvedAt: string;

@@ -28,10 +28,14 @@ import {
   isLiveExecutionConfigured,
   getTokenBalance,
   publicClient,
+  receivedInTx,
   transferLocalStablecoin,
+  txSender,
+  verifyAttributedTx,
 } from "../services/celoWallet.js";
 import {
   executeTextileSwapAndPayout,
+  finishTextilePayout,
   getLiveCorridorRates,
   previewTextileQuote,
 } from "../services/textileFx.js";
@@ -349,6 +353,74 @@ function isOperator(provided: string | undefined): boolean {
   const b = Buffer.from(expected);
   return a.length === b.length && crypto.timingSafeEqual(a, b);
 }
+
+/**
+ * Operator only: attaches a Textile swap that already ran for a released escrow
+ * payout but whose cNGN transfer never went out, so the client's next Approve
+ * just sends the cNGN on instead of swapping again.
+ */
+apiRouter.post("/tasks/:id/recover-swap", async (req, res) => {
+  try {
+    if (!isOperator(req.get("x-operator-key"))) {
+      res.status(401).json({ error: "OPERATOR_KEY_REQUIRED" });
+      return;
+    }
+    const task = getTask(req.params.id);
+    if (!task) {
+      res.status(404).json({ error: "Task not found" });
+      return;
+    }
+    if (task.status === "PAID" || task.swap) {
+      res.status(409).json({ error: "This payout is already paid or already has a swap attached." });
+      return;
+    }
+    if (task.funding?.method !== "escrow" || !task.funding.releaseTxHash) {
+      res.status(409).json({ error: "Only a released escrow payout can be recovered." });
+      return;
+    }
+    const { swapTxHash } = (req.body || {}) as { swapTxHash?: string };
+    if (!swapTxHash || !TX_HASH.test(swapTxHash)) {
+      res.status(400).json({ error: "swapTxHash is required." });
+      return;
+    }
+    const agent = getAgentAddress();
+    const corridor = PAYOUT_CORRIDORS[task.corridorCode];
+    if (!agent || !corridor) {
+      res.status(409).json({ error: "No agent wallet or corridor." });
+      return;
+    }
+    const used = listTasks().some((t) => t.id !== task.id && t.swap?.swapTxHash.toLowerCase() === swapTxHash.toLowerCase());
+    if (used) {
+      res.status(409).json({ error: "That swap already belongs to another payout." });
+      return;
+    }
+    if ((await txSender(swapTxHash as `0x${string}`)) !== agent.toLowerCase()) {
+      res.status(400).json({ error: "That swap wasn't sent from the agent wallet." });
+      return;
+    }
+    const delivered = await receivedInTx(swapTxHash as `0x${string}`, corridor.address, agent);
+    if (delivered <= 0n) {
+      res.status(400).json({ error: `That transaction delivered no ${corridor.code} to the agent wallet.` });
+      return;
+    }
+    const check = await verifyAttributedTx(swapTxHash as `0x${string}`);
+    const updated = updateTask(task.id, (current) => ({
+      ...current,
+      swap: {
+        rfqId: null,
+        swapTxHash,
+        approvalTxHash: null,
+        deliveredAtomic: delivered.toString(),
+        feeAmountAtomic: null,
+        swapAttributionVerified: check.verified,
+        swappedAt: new Date().toISOString(),
+      },
+    }));
+    res.json({ task: publicTask(updated), deliveredAtomic: delivered.toString() });
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : "Recovery failed" });
+  }
+});
 
 /* ---------- Client funding: the client's own USD₮, held until they decide ---------- */
 
@@ -822,12 +894,31 @@ apiRouter.post("/tasks/:id/approve", async (req, res) => {
       }));
     }
 
-    const payout = await executeTextileSwapAndPayout({
-      corridorCode: task.corridorCode,
-      sellAmountUsd: task.budgetUsd,
-      recipient: task.freelancerWallet as Address,
-      allowPreviewFallback: true,
-    });
+    // A swap that already landed for this payout is never repeated: only the transfer is retried.
+    const onPaid = (payoutTxHash: string, verified: boolean) =>
+      updateTask(task.id, (current) => ({
+        ...current,
+        swap: current.swap
+          ? { ...current.swap, payoutTxHash, payoutAttributionVerified: verified }
+          : current.swap,
+      }));
+    const existingSwap = getTask(task.id)?.swap;
+    const payout = existingSwap
+      ? await finishTextilePayout({
+          corridorCode: task.corridorCode,
+          sellAmountUsd: task.budgetUsd,
+          recipient: task.freelancerWallet as Address,
+          swap: existingSwap,
+          onPaid,
+        })
+      : await executeTextileSwapAndPayout({
+          corridorCode: task.corridorCode,
+          sellAmountUsd: task.budgetUsd,
+          recipient: task.freelancerWallet as Address,
+          allowPreviewFallback: true,
+          onSwapped: (swap) => updateTask(task.id, (current) => ({ ...current, swap })),
+          onPaid,
+        });
 
     const updatedSpend = recordHumanSpend(capKey, task.budgetUsd);
     const approvedAt = new Date().toISOString();
