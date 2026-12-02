@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="robots" content="noindex" />
+  <title>Cash out cNGN · ProofPay</title>
+  <style>
+    :root { --bg:#0b0d0c; --card:#151917; --line:#262c29; --ink:#f2f0ea; --muted:#9aa39e; --green:#19c37d; --red:#ff6b6b; }
+    * { box-sizing: border-box; }
+    body { margin:0; background:var(--bg); color:var(--ink); font: 16px/1.5 system-ui, -apple-system, Segoe UI, Roboto, sans-serif; }
+    main { max-width: 440px; margin: 0 auto; padding: 24px 16px 48px; display: grid; gap: 14px; }
+    h1 { font-size: 22px; margin: 0; }
+    p { margin: 0; color: var(--muted); font-size: 14.5px; }
+    .card { background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 18px; display: grid; gap: 10px; }
+    .row { display:flex; justify-content:space-between; gap:12px; font-size:15px; }
+    .row span:first-child { color: var(--muted); }
+    .big { font-size: 28px; font-weight: 650; letter-spacing: -0.02em; }
+    button { width:100%; padding: 14px; border-radius: 12px; border: 0; font-size: 16px; font-weight: 600; background: var(--green); color: #04130b; }
+    button:disabled { opacity: .45; }
+    #log { font-size: 13.5px; color: var(--muted); white-space: pre-wrap; overflow-wrap: anywhere; }
+    #log.err { color: var(--red); }
+    a { color: var(--green); }
+    input { width:100%; padding:12px; border-radius:10px; border:1px solid var(--line); background:#0f1211; color:var(--ink); font-size:16px; }
+  </style>
+</head>
+<body>
+<main>
+  <h1>Cash out cNGN → USD₮</h1>
+  <p>Swaps cNGN in your own wallet to USD₮ on Celo through the Uniswap cNGN/USD₮ pool. Your wallet signs every step; nothing passes through ProofPay.</p>
+
+  <div class="card">
+    <div class="row"><span>Wallet</span><span id="addr">Not connected</span></div>
+    <div class="row"><span>cNGN</span><span id="bal">–</span></div>
+    <div class="row"><span>Amount to swap</span></div>
+    <input id="amt" inputmode="decimal" placeholder="cNGN amount" />
+    <div class="row"><span>You get about</span><span class="big" id="out">–</span></div>
+    <button id="connect">Connect wallet</button>
+    <button id="go" disabled>Swap to USD₮</button>
+    <div id="log"></div>
+  </div>
+  <p>Gas is paid in CELO, so keep a little CELO in the wallet.</p>
+</main>
+<script>
+const CHAIN = "0xa4ec"; // Celo mainnet, 42220
+const CNGN = "0xF6829D7393dAe24509eb1E52eE8e572e2E271a4f";
+const USDT = "0x48065fbBE25f71C9282ddf5e1cD6D6A887483D5e";
+const ROUTER = "0x5615CDAb10dc425a742d643d949a7F474C01abc4"; // Uniswap v3 SwapRouter02 on Celo
+const QUOTER = "0x82825d0554fA07f7FC52Ab63c961F330fdEFa8E8"; // Uniswap v3 QuoterV2 on Celo
+const FEE = 100; // the 0.01% cNGN/USD₮ pool
+const eth = window.ethereum;
+let account = null, balance = 0n, quoted = 0n;
+const $ = (id) => document.getElementById(id);
+const log = (msg, err) => { $("log").textContent = msg; $("log").className = err ? "err" : ""; };
+const pad = (hex) => hex.replace(/^0x/, "").toLowerCase().padStart(64, "0");
+const word = (n) => BigInt(n).toString(16).padStart(64, "0");
+const fmt = (v) => (Number(v) / 1e6).toLocaleString(undefined, { maximumFractionDigits: 6 });
+const toAtomic = (s) => { const [i, f = ""] = String(s).trim().split("."); return BigInt(i || "0") * 1000000n + BigInt((f + "000000").slice(0, 6)); };
+const call = (to, data) => eth.request({ method: "eth_call", params: [{ to, data }, "latest"] });
+
+async function waitFor(hash) {
+  for (let i = 0; i < 90; i++) {
+    const r = await eth.request({ method: "eth_getTransactionReceipt", params: [hash] });
+    if (r) { if (r.status !== "0x1") throw new Error("Transaction failed: " + hash); return r; }
+    await new Promise((res) => setTimeout(res, 2000));
+  }
+  throw new Error("Still pending after 3 minutes: " + hash);
+}
+
+async function refresh() {
+  balance = BigInt(await call(CNGN, "0x70a08231" + pad(account)));
+  $("bal").textContent = fmt(balance) + " cNGN";
+  if (!$("amt").value) $("amt").value = fmt(balance).replace(/,/g, "");
+  await quote();
+}
+
+async function quote() {
+  quoted = 0n; $("go").disabled = true; $("out").textContent = "–";
+  const amount = toAtomic($("amt").value || "0");
+  if (amount <= 0n) return;
+  if (amount > balance) { log("That's more than the wallet holds.", true); return; }
+  const data = "0xc6a5026a" + pad(CNGN) + pad(USDT) + word(amount) + word(FEE) + word(0);
+  const res = await call(QUOTER, data);
+  quoted = BigInt("0x" + res.slice(2, 66));
+  $("out").textContent = fmt(quoted) + " USD₮";
+  $("go").disabled = false; log("");
+}
+
+$("connect").onclick = async () => {
+  try {
+    if (!eth) return log("Open this page inside your wallet app's browser (MetaMask → Browser).", true);
+    [account] = await eth.request({ method: "eth_requestAccounts" });
+    await eth.request({ method: "wallet_switchEthereumChain", params: [{ chainId: CHAIN }] });
+    $("addr").textContent = account.slice(0, 6) + "…" + account.slice(-4);
+    $("connect").hidden = true;
+    await refresh();
+  } catch (e) { log(e.message || String(e), true); }
+};
+$("amt").oninput = () => { if (account) quote().catch((e) => log(e.message, true)); };
+
+$("go").onclick = async () => {
+  $("go").disabled = true;
+  try {
+    const amount = toAtomic($("amt").value);
+    const allowance = BigInt(await call(CNGN, "0xdd62ed3e" + pad(account) + pad(ROUTER)));
+    if (allowance < amount) {
+      log("Step 1 of 2: approve exactly " + fmt(amount) + " cNGN in your wallet…");
+      const a = await eth.request({ method: "eth_sendTransaction", params: [{ from: account, to: CNGN, data: "0x095ea7b3" + pad(ROUTER) + word(amount) }] });
+      await waitFor(a);
+    }
+    await quote();
+    const minOut = (quoted * 99n) / 100n; // at most 1% below the quote
+    log("Step 2 of 2: confirm the swap in your wallet…");
+    const data = "0x04e45aaf" + pad(CNGN) + pad(USDT) + word(FEE) + pad(account) + word(amount) + word(minOut) + word(0);
+    const h = await eth.request({ method: "eth_sendTransaction", params: [{ from: account, to: ROUTER, data }] });
+    log("Swapping… " + h);
+    await waitFor(h);
+    $("log").innerHTML = 'Done ✅ USD₮ is in your wallet. <a href="https://celoscan.io/tx/' + h + '" target="_blank" rel="noopener">View on Celoscan</a>';
+    $("amt").value = ""; await refresh();
+  } catch (e) { log(e.message || String(e), true); $("go").disabled = false; }
+};
+</script>
+</body>
+</html>
