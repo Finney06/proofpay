@@ -344,7 +344,12 @@ function renderDetail(task, receipt, status) {
     : "";
 
   if (status.key === "waiting") {
+    // Once the money is locked, the client's only job is to get the link to the freelancer.
+    const nextStep = funded || limited
+      ? `<p class="next-step"><strong>Money's ready. Next:</strong> send ${esc(task.freelancerName)} the freelancer link below. They hand in the work there, ProofPay checks it, then you approve here.</p>`
+      : "";
     actions = `
+      ${nextStep}
       ${fundBtn}
       <button class="btn ${canFund ? "secondary " : ""}small" type="button" data-copy="${esc(freelancerLink(task))}">Copy freelancer link</button>
       <a class="btn secondary small" href="/t/${esc(task.id)}" target="_blank" rel="noopener">Open their page</a>
@@ -941,11 +946,12 @@ function validateBudget(force) {
   const sym = localSymbol();
   const c = corridor($("corridorCode").value);
   const inLocal = (usdValue) => (c ? `${sym}${num(usdValue * c.rate, 0)}` : usd(usdValue));
+  // A number that only makes sense in the other currency usually means the wrong button is pressed.
   if (!Number.isFinite(v) || v < 1) {
-    return fieldMessage(input, priceUnit === "usd" ? "The smallest payout is $1." : `The smallest payout is about ${inLocal(1)} ($1).`);
+    return fieldMessage(input, priceUnit === "usd" ? "The smallest payout is $1." : `That's only ${sym}${num(Number(input.value) || 0, 0)}. The smallest payout is about ${inLocal(1)} ($1). Meant dollars? Tap $ above.`);
   }
   if (v > 5000) {
-    return fieldMessage(input, priceUnit === "usd" ? "The largest payout is $5,000." : `The largest payout is about ${inLocal(5000)} ($5,000).`);
+    return fieldMessage(input, priceUnit === "usd" ? `That's $${num(v, 0)} in dollars, and the largest payout is $5,000. Meant ${sym || "₦"}${num(v, 0)}? Tap ${sym || "₦"} above.` : `The largest payout is about ${inLocal(5000)} ($5,000).`);
   }
   return fieldMessage(input, "");
 }

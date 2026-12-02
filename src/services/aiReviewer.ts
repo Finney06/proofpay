@@ -182,16 +182,55 @@ type DeliveryContent =
   | { kind: "text"; text: string; contentType: string }
   | { kind: "inline"; mimeType: string; base64: string };
 
+/**
+ * Freelancers often hand in Google Drive or Docs share links, which open a viewer page
+ * instead of the file. Point those at the file itself (works when shared "Anyone with the link").
+ */
+export function directDownloadUrl(url: string): string {
+  try {
+    const u = new URL(url);
+    if (u.hostname === "drive.google.com") {
+      const id = u.pathname.match(/\/file\/d\/([\w-]+)/)?.[1] || u.searchParams.get("id");
+      if (id) return `https://drive.google.com/uc?export=download&id=${id}`;
+    }
+    if (u.hostname === "docs.google.com") {
+      const m = u.pathname.match(/\/(document|spreadsheets|presentation)\/d\/([\w-]+)/);
+      if (m) {
+        const format = m[1] === "document" ? "txt" : m[1] === "spreadsheets" ? "csv" : "pdf";
+        return `https://docs.google.com/${m[1]}/d/${m[2]}/export?format=${format}`;
+      }
+    }
+  } catch {
+    // Not a URL we can rewrite.
+  }
+  return url;
+}
+
+/** Recognises images and PDFs served as a generic download. */
+function sniffMime(buf: Buffer): string | null {
+  if (buf.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) return "image/png";
+  if (buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return "image/jpeg";
+  if (buf.subarray(0, 4).toString("latin1") === "%PDF") return "application/pdf";
+  if (buf.subarray(0, 4).toString("latin1") === "GIF8") return "image/gif";
+  if (buf.subarray(0, 4).toString("latin1") === "RIFF" && buf.subarray(8, 12).toString("latin1") === "WEBP") return "image/webp";
+  return null;
+}
+
 /** Downloads the delivery (page, document, image or PDF) so the model can look at it. */
 async function fetchDelivery(url: string): Promise<DeliveryContent | null> {
   try {
-    const res = await fetch(url, { redirect: "follow", signal: AbortSignal.timeout(12_000) });
+    const res = await fetch(directDownloadUrl(url), { redirect: "follow", signal: AbortSignal.timeout(12_000) });
     if (!res.ok) return null;
-    const contentType = (res.headers.get("content-type") || "").split(";")[0].trim().toLowerCase();
+    // A private Drive file redirects to Google's sign-in page: nothing to review there.
+    if (new URL(res.url).hostname === "accounts.google.com") return null;
+    let contentType = (res.headers.get("content-type") || "").split(";")[0].trim().toLowerCase();
     const size = Number(res.headers.get("content-length") || 0);
     if (size > MAX_FETCH_BYTES) return null;
     const buf = Buffer.from(await res.arrayBuffer());
     if (buf.length > MAX_FETCH_BYTES) return null;
+    if (!contentType || contentType === "application/octet-stream") {
+      contentType = sniffMime(buf) || contentType;
+    }
 
     if (contentType.startsWith("image/") || contentType === "application/pdf") {
       return { kind: "inline", mimeType: contentType, base64: buf.toString("base64") };

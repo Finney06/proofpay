@@ -10,6 +10,16 @@ Built for [Agents Open for Business](https://www.loops.house/agents-open-for-bus
 - **Escrow contract (`ProofPayEscrow`):** `0x994e6dc08cf488d4e5f6cde9cbde29f9ce86cf20`
 - **ERC-8021 attribution tag:** `celo_325d8d38061f`
 
+## Live on mainnet
+
+| Date | Client | Paid | Proof |
+|---|---|---|---|
+| 2 Dec 2026 | An independent builder, from their own wallet | $1.00 USD₮ → **₦1,441.47 cNGN** | [Receipt](https://proofpay-1q5g.onrender.com/receipt/rcpt_579766dd) |
+
+That run's money moved in four tagged steps: the client locked $1 in the escrow ([`0xde444dd0…`](https://celoscan.io/tx/0xde444dd0dd1190dbda93566f0283df3489c786689c7429eeb124ca63f6d6723b)), released it to the agent ([`0xe2f621ef…`](https://celoscan.io/tx/0xe2f621ef0e81ec344dbee1ee21bbbb867a0b6ab305d63f8c504919e94a8dc7b7)), ProofPay swapped it on Textile FX ([`0xc5dd3bb1…`](https://celoscan.io/tx/0xc5dd3bb140fcc7d6f266e916ffa89c15ff1f728f22894e4279c463e3b526b67b)) and paid the freelancer ([`0x0556cb0e…`](https://celoscan.io/tx/0x0556cb0e21c1978664fb3300fbaf9eb39b5f88f9bbe350b615708adf03dc66fc)).
+
+It also found two bugs, both fixed the same day. A balance read right after the swap could hit a lagging RPC node, so the amount delivered is now read from the swap's own Transfer logs, and a retry never swaps twice. And when the agent wallet is low on CELO, it now pays gas in USD₮ through Celo's fee adapter.
+
 ## Why
 
 Nigerian freelancers paid by remote clients usually lose money and days between the dollar invoice and naira in their account: platform fees, slow transfers and the gap between the official and the street rate. ProofPay pays straight into the freelancer's own Celo wallet in cNGN (MetaMask shows it once cNGN is imported as a token) at the rate Textile FX makers quote at that moment, and only after the client has seen the work.
