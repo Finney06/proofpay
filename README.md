@@ -20,6 +20,15 @@ That run's money moved in four tagged steps: the client locked $1 in the escrow 
 
 It also found two bugs, both fixed the same day. A balance read right after the swap could hit a lagging RPC node, so the amount delivered is now read from the swap's own Transfer logs, and a retry never swaps twice. And when the agent wallet is low on CELO, it now pays gas in USD₮ through Celo's fee adapter.
 
+## Try it in two minutes (no wallet, no money)
+
+1. Open **https://proofpay-1q5g.onrender.com/app** and tap **New payout**. Tap **Fill an example**, paste any Celo address you control as the freelancer's wallet, and tap **Create payout**.
+2. Open the freelancer link it gives you. Paste a public link as the delivery (for example `https://proofpay-1q5g.onrender.com`), add a sentence about it, and tap **Hand in work**.
+3. In a few seconds ProofPay's agent has opened the link and checked each line of the brief with Gemini. Back in **/app**, the payout shows each check and why it passed or failed. ([This one](https://proofpay-1q5g.onrender.com/t/tsk_38989549) passed 5 of 5.)
+4. With a Celo wallet holding USD₮, tap **Pay in** to lock the money in the escrow, then **Approve and pay** to release it. ProofPay swaps it on Textile FX and sends the cNGN to the freelancer, as in the receipt above.
+
+Freelancers who want dollars back can swap their cNGN to USD₮ in one tap at **[/cashout](https://proofpay-1q5g.onrender.com/cashout)** (the Uniswap cNGN/USD₮ pool on Celo, signed by their own wallet).
+
 ## Why
 
 Nigerian freelancers paid by remote clients usually lose money and days between the dollar invoice and naira in their account: platform fees, slow transfers and the gap between the official and the street rate. ProofPay pays straight into the freelancer's own Celo wallet in cNGN (MetaMask shows it once cNGN is imported as a token) at the rate Textile FX makers quote at that moment, and only after the client has seen the work.
@@ -106,6 +115,8 @@ The registration file is served at `/registration.json` and `/.well-known/agent.
 | Storage (Postgres via `DATABASE_URL`, else a JSON file) | `src/services/store.ts` |
 | API routes | `src/routes/api.ts` |
 | Landing page (`/`), app (`/app`), freelancer page (`/t/:id`), receipt (`/receipt/:id`) | `public/` |
+| Cash-out page: cNGN → USD₮ on the Uniswap pool (`/cashout`) | `public/cashout.html` |
+| Recovery for a payout whose swap landed but whose transfer didn't (operator only) | `POST /api/tasks/:id/recover-swap` in `src/routes/api.ts` |
 
 ## License
 
