@@ -106,10 +106,25 @@ app.get("*", (_req, res) => {
   res.sendFile(path.join(PUBLIC_DIR, "index.html"));
 });
 
+/**
+ * Render's free plan sleeps a service after 15 idle minutes, and GitHub's
+ * scheduled pings fire unreliably. On Render, the server calls its own public
+ * URL every 10 minutes; the request comes back in through Render's edge, which
+ * counts as traffic, so judges and testers never hit a cold start.
+ */
+function keepAwake() {
+  if (!process.env.RENDER || !process.env.PUBLIC_BASE_URL) return;
+  const url = `${publicBaseUrl()}/api/health`;
+  setInterval(() => {
+    fetch(url, { signal: AbortSignal.timeout(30_000) }).catch(() => {});
+  }, 10 * 60 * 1000).unref();
+}
+
 initStore()
   .then((storage) => {
     app.listen(PORT, () => {
       console.log(`ProofPay listening on http://localhost:${PORT} (storage: ${storage})`);
+      keepAwake();
     });
   })
   .catch((err) => {

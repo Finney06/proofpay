@@ -1,4 +1,4 @@
-# Render's free plan sleeps after 15 idle minutes. Ping the site so judges never wait.
+# Render's free plan sleeps after 15 idle minutes. Backup ping (the server also pings itself on Render).
 name: keep-awake
 on:
   schedule:
