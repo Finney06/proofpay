@@ -120,6 +120,22 @@ export async function getTokenAllowance(
   });
 }
 
+/**
+ * Celo lets a wallet pay gas in USD₮ through the official fee adapter
+ * (listed in the FeeCurrencyDirectory 0x15F344b9E6c3Cb6F0376A36A64928b13F62C6276).
+ * When the agent wallet runs low on CELO, gas is paid in USD₮ instead, so a
+ * small USD₮ top-up keeps payouts running.
+ */
+export const USDT_FEE_ADAPTER = "0x0E2A3e05bc9A16F5292A6170456A710cb89C6f72" as Address;
+const MIN_CELO_FOR_GAS = 50_000_000_000_000_000n; // 0.05 CELO
+
+async function gasOptions(): Promise<{ feeCurrency?: Address }> {
+  if (!agentAccount || process.env.AGENT_FEE_CURRENCY === "CELO") return {};
+  if (process.env.AGENT_FEE_CURRENCY === "USDT") return { feeCurrency: USDT_FEE_ADAPTER };
+  const celoBalance = await publicClient.getBalance({ address: agentAccount.address });
+  return celoBalance < MIN_CELO_FOR_GAS ? { feeCurrency: USDT_FEE_ADAPTER } : {};
+}
+
 export async function sendTaggedTransaction(tx: {
   to: Address;
   data: Hex;
@@ -137,6 +153,7 @@ export async function sendTaggedTransaction(tx: {
     to: tx.to,
     data: tx.data,
     value: tx.value ?? 0n,
+    ...(await gasOptions()),
   });
 
   await waitForSuccess(hash);
@@ -203,6 +220,7 @@ export async function resetTokenAllowance(params: {
     abi: ERC20_ABI,
     functionName: "approve",
     args: [params.spender, 0n],
+    ...(await gasOptions()),
   });
   await waitForSuccess(hash);
   const check = await verifyAttributedTx(hash);
@@ -237,6 +255,7 @@ export async function transferLocalStablecoin(params: {
     abi: ERC20_ABI,
     functionName: "transfer",
     args: [params.recipient, params.amount],
+    ...(await gasOptions()),
   });
 
   await waitForSuccess(hash);
