@@ -23,7 +23,11 @@
     "dotenv": "^16.4.7",
     "express": "^4.21.2",
     "pg": "^8.23.1",
-    "viem": "^2.23.0"
+    "viem": "^2.58.10"
+  },
+  "overrides": {
+    "ws": "^8.23.1",
+    "tmp": "^0.2.7"
   },
   "devDependencies": {
     "@openzeppelin/contracts": "^5.4.0",

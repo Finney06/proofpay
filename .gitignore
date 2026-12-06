@@ -9,3 +9,4 @@ data/*.json
 PLAN.md
 .agents/
 .claude/
+proofpay-30s/
