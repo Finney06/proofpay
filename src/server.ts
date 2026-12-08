@@ -30,9 +30,11 @@ app.use(
 );
 
 // ERC-8004 Agent Registration Manifest
-/** PUBLIC_BASE_URL with a scheme and without a trailing slash. */
+/** PUBLIC_BASE_URL (or Render's RENDER_EXTERNAL_URL) with a scheme and without a trailing slash. */
 function publicBaseUrl(): string {
-  const raw = (process.env.PUBLIC_BASE_URL || "").trim().replace(/\/+$/, "");
+  const raw = (process.env.PUBLIC_BASE_URL || process.env.RENDER_EXTERNAL_URL || "")
+    .trim()
+    .replace(/\/+$/, "");
   if (!raw) return `http://localhost:${PORT}`;
   return /^https?:\/\//i.test(raw) ? raw : `https://${raw}`;
 }
@@ -85,6 +87,10 @@ app.get("/.well-known/agent.json", (_req, res) => {
   res.json(buildRegistrationManifest());
 });
 
+app.get("/.well-known/altana-ecosystem.txt", (_req, res) => {
+  res.type("text/plain").send("altana-ecosystem=Finney06\n");
+});
+
 app.use("/api", apiRouter);
 app.use(express.static(PUBLIC_DIR, { extensions: ["html"] }));
 
@@ -113,7 +119,7 @@ app.get("*", (_req, res) => {
  * counts as traffic, so judges and testers never hit a cold start.
  */
 function keepAwake() {
-  if (!process.env.RENDER || !process.env.PUBLIC_BASE_URL) return;
+  if (!process.env.RENDER || !(process.env.PUBLIC_BASE_URL || process.env.RENDER_EXTERNAL_URL)) return;
   const url = `${publicBaseUrl()}/api/health`;
   setInterval(() => {
     fetch(url, { signal: AbortSignal.timeout(30_000) }).catch(() => {});
